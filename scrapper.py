@@ -17,11 +17,13 @@ ARCHIVO_ESTADO = "ultimo_envio.json"
 # Canales de WhatsApp de los que se leen resultados.
 # (el número conectado a Whapi debe seguir estos canales)
 # Lista vacía = solo se lee la página web.
-# Para volver a leer canales, quita el "#" de las líneas de abajo.
 CANALES_ORIGEN = [
     # "120363401872583659@newsletter",  # RESULTADOS - INFO & MAS
-    # "120363428516815284@newsletter",  # GRUPO MYS
+    "120363428516815284@newsletter",  # GRUPO MYS
 ]
+
+# True = también lee la página web. False = solo canales de WhatsApp.
+USAR_WEB = False
 
 # Cuántos mensajes recientes se piden a cada canal
 MENSAJES_POR_CANAL = 20
@@ -37,6 +39,9 @@ ESPERA_MONAZO_SEG = 180
 
 # Costa Rica es UTC-6 (sin horario de verano)
 TZ_CR = timezone(timedelta(hours=-6))
+
+# Solo se toman resultados publicados a partir de esta fecha
+FECHA_INICIO = datetime(2026, 12, 14, 0, 0, tzinfo=TZ_CR)
 
 
 def obtener_pagina():
@@ -389,31 +394,6 @@ def numero_a_emoji(numero):
     )
 
 
-'''def formatear_mensaje(resultados):
-    """
-    Arma el texto: solo nombre con bandera + primer número.
-    Tica y Monazos quedan juntos al principio.
-    """
-
-    resultados = sorted(
-        resultados,
-        key=lambda r: 0 if (es_tica(r["nombre"]) or es_monazo(r["nombre"])) else 1
-    )
-
-    lineas = []
-
-    for r in resultados:
-
-        # Los asteriscos ponen el nombre en negrita en WhatsApp
-        lineas.append(
-            f"*{nombre_con_bandera(r['nombre'], r.get('bandera'))}*"
-        )
-        lineas.append(numero_a_emoji(r["numeros"][0]))  # solo el primero
-        lineas.append("")
-
-    return "\n".join(lineas).strip()'''
-    
-    
 def formatear_mensaje(resultados):
     """
     Arma el texto: solo nombre con bandera + primer número
@@ -449,7 +429,7 @@ def formatear_mensaje(resultados):
         )
         lineas.append("")
 
-    return "\n".join(lineas).strip()    
+    return "\n".join(lineas).strip()
 
 
 def enviar_whatsapp(mensaje):
@@ -557,8 +537,9 @@ def leer_canal(canal_id):
 
 def es_reciente(mensaje):
     """
-    True si el mensaje se publicó hace menos de MINUTOS_MAXIMOS
-    y es del día de hoy (hora de Costa Rica).
+    True si el mensaje se publicó hace menos de MINUTOS_MAXIMOS,
+    es del día de hoy (hora de Costa Rica) y es igual o posterior
+    a FECHA_INICIO.
     """
 
     marca = mensaje.get("timestamp")
@@ -568,6 +549,10 @@ def es_reciente(mensaje):
 
     publicado = datetime.fromtimestamp(marca, TZ_CR)
     ahora = datetime.now(TZ_CR)
+
+    # Nada anterior a la fecha de inicio (14 de diciembre de 2026)
+    if publicado < FECHA_INICIO:
+        return False
 
     if publicado.date() != ahora.date():
         return False
@@ -648,6 +633,15 @@ def parsear_formato_libre(cuerpo):
         NICA 11AM 1️⃣7️⃣
         FECHA 7️⃣ NOVIEMBRE
         TRIPLETA 7️⃣0️⃣7️⃣
+
+        Loteka
+        5️⃣3️⃣
+
+        Salvadoreña
+        6️⃣0️⃣
+
+        ANGUILA 8AM 2️⃣4️⃣
+        PRIMERA 10AM 7️⃣1️⃣
 
         Digital Día 🇨🇷
         3️⃣5️⃣⚪️
@@ -856,20 +850,22 @@ def main():
     nuevos = []
 
     # --------------------------------------------------
-    # 1) Página web
+    # 1) Página web (desactivada por defecto: USAR_WEB = False)
     # --------------------------------------------------
 
-    procesar_web(estado, hoy, nuevos)
+    if USAR_WEB:
 
-    # Si salió la Tica pero aún no los Monazos, esperar un poco
-    # y volver a consultar para publicarlos juntos.
-    hay_tica = any(es_tica(r["nombre"]) for r in nuevos)
-    hay_monazo = any(es_monazo(r["nombre"]) for r in nuevos)
-
-    if hay_tica and not hay_monazo:
-        print(f"Esperando {ESPERA_MONAZO_SEG}s por los Monazos...")
-        time.sleep(ESPERA_MONAZO_SEG)
         procesar_web(estado, hoy, nuevos)
+
+        # Si salió la Tica pero aún no los Monazos, esperar un poco
+        # y volver a consultar para publicarlos juntos.
+        hay_tica = any(es_tica(r["nombre"]) for r in nuevos)
+        hay_monazo = any(es_monazo(r["nombre"]) for r in nuevos)
+
+        if hay_tica and not hay_monazo:
+            print(f"Esperando {ESPERA_MONAZO_SEG}s por los Monazos...")
+            time.sleep(ESPERA_MONAZO_SEG)
+            procesar_web(estado, hoy, nuevos)
 
     # --------------------------------------------------
     # 2) Canales de WhatsApp
